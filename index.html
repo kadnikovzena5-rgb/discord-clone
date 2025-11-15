@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Discord Clone - Render</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: Arial, sans-serif; 
+            background: #36393f; 
+            color: white;
+            display: flex;
+            height: 100vh;
+        }
+        
+        .sidebar {
+            width: 250px;
+            background: #2f3136;
+            padding: 20px;
+            border-right: 1px solid #202225;
+        }
+        
+        .room-item {
+            padding: 12px;
+            margin: 8px 0;
+            background: #40444b;
+            border-radius: 8px;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            transition: background 0.3s;
+        }
+        
+        .room-item:hover {
+            background: #484c52;
+        }
+        
+        .room-item.active {
+            background: #7289da;
+        }
+        
+        .user-count {
+            background: #72767d;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 12px;
+        }
+        
+        .main-chat {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .chat-header {
+            padding: 20px;
+            background: #36393f;
+            border-bottom: 1px solid #202225;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .call-buttons {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .call-btn {
+            padding: 10px 15px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            background: #43b581;
+            color: white;
+        }
+        
+        .messages {
+            flex: 1;
+            padding: 20px;
+            overflow-y: auto;
+            background: #36393f;
+        }
+        
+        .message {
+            padding: 10px;
+            margin: 10px 0;
+            background: #40444b;
+            border-radius: 8px;
+        }
+        
+        .message-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 5px;
+        }
+        
+        .message-avatar {
+            width: 30px;
+            height: 30px;
+            background: #7289da;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 10px;
+            font-weight: bold;
+        }
+        
+        .message-input {
+            padding: 20px;
+            background: #40444b;
+        }
+        
+        .message-input input {
+            width: 100%;
+            padding: 15px;
+            background: #484c52;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            font-size: 16px;
+        }
+        
+        .users-sidebar {
+            width: 200px;
+            background: #2f3136;
+            padding: 20px;
+            border-left: 1px solid #202225;
+        }
+        
+        .user-item {
+            padding: 8px;
+            margin: 5px 0;
+            background: #40444b;
+            border-radius: 5px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .user-status {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #43b581;
+        }
+        
+        .call-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: none;
+            z-index: 1000;
+        }
+        
+        .call-interface {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: #2f3136;
+            padding: 30px;
+            border-radius: 15px;
+            min-width: 600px;
+        }
+        
+        .video-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 15px;
+            margin: 20px 0;
+        }
+        
+        .video-container {
+            width: 100%;
+            height: 200px;
+            background: #000;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        
+        .video-container video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        
+        .call-controls {
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+        }
+        
+        .control-btn {
+            padding: 15px;
+            border: none;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 20px;
+        }
+        
+        .end-call {
+            background: #f04747;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div class="loading">🔄 Подключение к серверу...</div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        class DiscordApp {
+            constructor() {
+                this.socket = io();
+                this.currentUser = null;
+                this.rooms = [];
+                this.currentRoom = null;
+                this.users = [];
+                this.localStream = null;
+                this.peerConnections = new Map();
+                
+                this.initialize();
+            }
+            
+            initialize() {
+                this.socket.on('welcome', (data) => {
+                    this.currentUser = data.user;
+                    this.rooms = data.rooms;
+                    this.users = data.onlineUsers;
+                    this.render();
+                });
+                
+                this.socket.on('new-message', (message) => {
+                    this.addMessage(message);
+                });
+                
+                this.socket.on('user-joined', (user) => {
+                    this.users.push(user);
+                    this.updateUsersList();
+                    this.addSystemMessage(`${user.username} присоединился`);
+                });
+                
+                this.socket.on('user-left', (user) => {
+                    this.users = this.users.filter(u => u.id !== user.id);
+                    this.updateUsersList();
+                    this.addSystemMessage(`${user.username} вышел`);
+                });
+                
+                this.socket.on('webrtc-signal', this.handleWebRTCSignal.bind(this));
+            }
+            
+            render() {
+                document.getElementById('app').innerHTML = `
+                    <div class="sidebar">
+                        <h3>🏠 Комнаты</h3>
+                        <div id="roomsList">
+                            ${this.rooms.map(room => `
+                                <div class="room-item ${this.currentRoom?.id === room.id ? 'active' : ''}" 
+                                     onclick="app.joinRoom('${room.id}')">
+                                    ${room.name}
+                                    <span class="user-count">${room.userCount}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                    
+                    <div class="main-chat">
+                        <div class="chat-header">
+                            <h2 id="roomTitle">${this.currentRoom?.name || 'Выберите комнату'}</h2>
+                            <div class="call-buttons">
+                                <button class="call-btn" onclick="app.startCall('audio')">🎤 Аудио звонок</button>
+                                <button class="call-btn" onclick="app.startCall('video')">📹 Видео звонок</button>
+                            </div>
+                        </div>
+                        <div class="messages" id="messagesContainer">
+                            <div class="message">
+                                <div class="message-header">
+                                    <div class="message-avatar">S</div>
+                                    <strong>System</strong>
+                                </div>
+                                <div>Добро пожаловать в Discord Clone!</div>
+                            </div>
+                        </div>
+                        <div class="message-input">
+                            <input type="text" id="messageInput" placeholder="Введите сообщение..." 
+                                   onkeypress="app.handleMessageInput(event)">
+                        </div>
+                    </div>
+                    
+                    <div class="users-sidebar">
+                        <h3>👥 Онлайн (${this.users.length})</h3>
+                        <div id="usersList">
+                            ${this.users.map(user => `
+                                <div class="user-item">
+                                    <div class="user-status"></div>
+                                    ${user.username}
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                    
+                    <div class="call-overlay" id="callOverlay">
+                        <div class="call-interface">
+                            <h2>📞 Звонок</h2>
+                            <div class="video-grid" id="videoGrid">
+                                <div class="video-container">
+                                    <video id="localVideo" autoplay muted></video>
+                                </div>
+                                <div class="video-container">
+                                    <video id="remoteVideo" autoplay></video>
+                                </div>
+                            </div>
+                            <div class="call-controls">
+                                <button class="control-btn" onclick="app.toggleAudio()">🎤</button>
+                                <button class="control-btn" onclick="app.toggleVideo()">📹</button>
+                                <button class="control-btn end-call" onclick="app.endCall()">📞</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+            
+            joinRoom(roomId) {
+                this.socket.emit('join-room', roomId);
+                this.currentRoom = this.rooms.find(r => r.id === roomId);
+                this.render();
+                
+                this.socket.once('room-joined', (data) => {
+                    const messagesContainer = document.getElementById('messagesContainer');
+                    messagesContainer.innerHTML = '';
+                    data.messages.forEach(message => this.addMessage(message));
+                });
+            }
+            
+            handleMessageInput(event) {
+                if (event.key === 'Enter') {
+                    const input = document.getElementById('messageInput');
+                    const text = input.value.trim();
+                    
+                    if (text && this.currentRoom) {
+                        this.socket.emit('send-message', {
+                            text: text,
+                            roomId: this.currentRoom.id
+                        });
+                        
+                        this.addMessage({
+                            user: 'Вы',
+                            avatar: this.currentUser.avatar,
+                            text: text,
+                            timestamp: new Date().toLocaleTimeString()
+                        });
+                        
+                        input.value = '';
+                    }
+                }
+            }
+            
+            addMessage(message) {
+                const messagesContainer = document.getElementById('messagesContainer');
+                const messageDiv = document.createElement('div');
+                messageDiv.className = 'message';
+                messageDiv.innerHTML = `
+                    <div class="message-header">
+                        <div class="message-avatar">${message.avatar}</div>
+                        <strong>${message.user}</strong>
+                        <span style="margin-left: 10px; font-size: 12px; color: #72767d;">${message.timestamp}</span>
+                    </div>
+                    <div>${message.text}</div>
+                `;
+                messagesContainer.appendChild(messageDiv);
+                messagesContainer.scrollTop = messagesContainer.scrollHeight;
+            }
+            
+            addSystemMessage(text) {
+                this.addMessage({
+                    user: 'System',
+                    avatar: 'S',
+                    text: text,
+                    timestamp: new Date().toLocaleTimeString()
+                });
+            }
+            
+            updateUsersList() {
+                const usersList = document.getElementById('usersList');
+                if (usersList) {
+                    usersList.innerHTML = this.users.map(user => `
+                        <div class="user-item">
+                            <div class="user-status"></div>
+                            ${user.username}
+                        </div>
+                    `).join('');
+                }
+            }
+            
+            async startCall(type) {
+                try {
+                    this.localStream = await navigator.mediaDevices.getUserMedia({
+                        audio: true,
+                        video: type === 'video'
+                    });
+                    
+                    const localVideo = document.getElementById('localVideo');
+                    localVideo.srcObject = this.localStream;
+                    
+                    document.getElementById('callOverlay').style.display = 'block';
+                    
+                    // Здесь будет логика WebRTC соединения с другими пользователями
+                    this.addSystemMessage(`📞 ${type === 'audio' ? 'Аудио' : 'Видео'} звонок начат`);
+                    
+                } catch (error) {
+                    console.error('Ошибка начала звонка:', error);
+                    alert('Ошибка доступа к камере/микрофону');
+                }
+            }
+            
+            endCall() {
+                if (this.localStream) {
+                    this.localStream.getTracks().forEach(track => track.stop());
+                }
+                document.getElementById('callOverlay').style.display = 'none';
+                this.addSystemMessage('📞 Звонок завершен');
+            }
+            
+            toggleAudio() {
+                if (this.localStream) {
+                    const audioTrack = this.localStream.getAudioTracks()[0];
+                    if (audioTrack) {
+                        audioTrack.enabled = !audioTrack.enabled;
+                    }
+                }
+            }
+            
+            toggleVideo() {
+                if (this.localStream) {
+                    const videoTrack = this.localStream.getVideoTracks()[0];
+                    if (videoTrack) {
+                        videoTrack.enabled = !videoTrack.enabled;
+                    }
+                }
+            }
+            
+            handleWebRTCSignal(data) {
+                // Обработка WebRTC сигналов от других пользователей
+                console.log('WebRTC signal received:', data);
+            }
+        }
+        
+        // Инициализация приложения
+        const app = new DiscordApp();
+    </script>
+</body>
+</html>
